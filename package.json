@@ -1,0 +1,5 @@
+{
+  "name": "locat",
+  "version": "0.1.0",
+  "description": "locat - spf lookups for DNS records, in TypeScript"
+}
