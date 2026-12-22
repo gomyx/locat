@@ -1,92 +1,60 @@
 # locat
 
-I wrote locat after the third time spf lookups in DNS records broke a release; it is one TypeScript file.
+HTTP security header checker: locat requests a URL and grades the response headers that protect browsers from common attacks.
 
-locat - spf lookups for DNS records, in TypeScript
+## Scope
 
-## More docs
+It reads headers and cookies from one request and follows redirects. It does not crawl, inject or probe, so running it against a site you do not own is no more intrusive than visiting it.
 
-- [Usage](./USAGE.md)
-- [Design](./DESIGN.md)
-- [Releases](https://github.com/gomyx/locat/releases)
-- [Wiki](https://github.com/gomyx/locat/wiki)
-
-## Motivation
-
-Background. SPF allows at most 10 DNS lookups during evaluation. On top of that, TTLs are cached by resolvers, so lowering one takes effect only after the old TTL.
-
-## Running it
+## Usage
 
 ```sh
-npx locat sample.dns
+locat https://example.org
+locat --policy strict --json https://staging.internal/login
 ```
 
-From code:
+## Checks
 
-```ts
-import { run } from "./index";
-
-process.exitCode = run(["--format ndjson", "sample.dns"]);
-```
-
-Exit codes: 0 clean, 1 findings, 2 unreadable input.
-
-## What it catches
-
-- A CNAME cannot coexist with other records at the same name.
-- Wildcard records do not match names that exist with other types.
-- TXT records longer than 255 bytes are split into several strings.
-
-## Getting it
-
-```sh
-npm install github:gomyx/locat
-```
-
-Single file, standard library only. Works on Node 20 or newer.
-
-## Flags
-
-| Option | Effect |
+| Header | What is flagged |
 |---|---|
-| `--limit N` | inspect at most N records |
-| `--fail-fast` | stop at the first finding |
-| `-` | read from stdin |
-| `--format ndjson` | one JSON object per finding |
+| Strict-Transport-Security | absent, short max-age, missing subdomains |
+| Content-Security-Policy | `unsafe-inline`, wildcard sources, no `object-src` |
+| X-Content-Type-Options | anything other than `nosniff` |
+| Referrer-Policy | values that leak full URLs |
+| Set-Cookie | missing Secure, HttpOnly or SameSite |
 
-## Known gaps
+## Why each finding has a sentence
 
-Malformed records are flagged, not repaired.
+A letter grade alone tempts people to paste headers until the score improves. Every finding therefore states the attack it enables in one sentence, so that `max-age=300` reads as a downgrade window reopening every five minutes. You can then decide whether the risk applies to your page at all.
 
-## Helping out
+## Redirect handling
 
-If it mis-reports something, attach the input; that is all I need.
+Headers on the intermediate responses matter. If the plain HTTP address redirects to a different host before upgrading to HTTPS, the original name never receives a transport security policy, and locat points at the specific hop.
 
-## Notes on DNS records
+## Policies
 
-SPF allows at most 10 DNS lookups during evaluation. TTLs are cached by resolvers, so lowering one takes effect only after the old TTL. A CNAME cannot coexist with other records at the same name. Wildcard records do not match names that exist with other types. TXT records longer than 255 bytes are split into several strings. Trailing dots make a name absolute; without one it may be completed with a search domain.
+`baseline` suits public content sites. `strict` expects a nonce or hash based content policy, preload eligible transport security and isolation headers for cross origin documents. A custom file can raise or lower any rule, which is useful when an embedded widget forces an exception you have already reviewed and accepted.
 
-## Sample output
+## Output and exit codes
 
-```
-locat [note] record #1: SPF allows at most 10 DNS lookups during evaluation
-locat [note] record #2: TTLs are cached by resolvers, so lowering one takes effect o
-locat [pass] record #3: a CNAME cannot coexist with other records at the same name
-locat [repair] record #4: wildcard records do not match names that exist with other ty
-locat [pass] record #5: TXT records longer than 255 bytes are split into several str
-locat [repair] record #6: trailing dots make a name absolute; without one it may be co
-locat [pass] record #7: SPF allows at most 10 DNS lookups during evaluation
-locat [repair] record #8: TTLs are cached by resolvers, so lowering one takes effect o
-```
+The terminal report lists failures first and passing checks last. JSON output carries the raw header values for diffing between environments. Exit status is 0 when nothing failed, 1 when a rule did and 2 when the request itself did not complete, including certificate errors, which are reported in full and never bypassed.
 
-## Tests
+## Behind a proxy
 
-Each rule has a fixture under tests/ and an expected report; the runner diffs them exactly. A fixed bug gets a new fixture.
+`HTTPS_PROXY` is respected, and headers added by a corporate middlebox are indistinguishable from real ones, so audit from outside when you can.
 
-## Choices made
+## Comparing environments
 
-Strict by default, with flags to loosen. Output is ordered and reproducible. Flags only, no config file.
+Pass two addresses with `--diff` and only the headers that differ are shown. This is the quickest way to notice that a content delivery network strips a policy which the application server sends correctly, a fault that no amount of reading the application code will reveal.
 
-## History
+## Trying a policy safely
 
-- v0.1.0: initial tagged release.
+A content security policy added all at once tends to break something. `--suggest` prints a report-only starting policy built from the script, style and image origins found in the returned page. Treat it as a draft, because resources loaded later by script cannot be seen from a single response.
+
+## Cookies
+
+Session cookies are recognised by common names and by the absence of an expiry. Analytics cookies that scripts must read are reported at a lower level, since marking them HttpOnly would break their purpose.
+
+## Rate of use
+
+One request per address is polite enough for scheduled monitoring, such as a nightly run that alerts when a header disappears after a configuration change.
